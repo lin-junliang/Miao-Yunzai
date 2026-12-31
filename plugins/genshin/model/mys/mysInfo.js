@@ -407,6 +407,13 @@ export default class MysInfo {
       case 10001:
       case 10103:
         if (/(登录|login)/i.test(res.message)) {
+          // [本地修改] ck失效时先交给外部 handler（如逍遥插件）用 stoken 刷新一次并重试
+          // 未注册 handler 或刷新失败均返回 null，保持原有的失效提示与 delCk 逻辑
+          let refreshed = await this.tryRefreshCk(res, type, mysApi, data, isTask)
+          if (refreshed) {
+            res = refreshed
+            break
+          }
           if (this.ckInfo.uid) {
             logger.mark(`[ck失效][uid:${this.uid}][qq:${this.userId}]`)
             if (!isTask)
@@ -500,6 +507,36 @@ export default class MysInfo {
     // 添加请求记录
     if (!isTask) await this.ckUser.addQueryUid(this.uid)
     return res
+  }
+
+  // [本地修改] ck失效时调用外部 handler 刷新ck并重试一次
+  // 无 handler 注册（未安装提供方插件）、已重试过、刷新失败均返回 null
+  async tryRefreshCk(res, type, mysApi, data, isTask) {
+    let handler = this.e?.runtime?.handler
+    if (!handler?.has?.("mys.ck.err")) {
+      return null
+    }
+    if (this._ckRefreshTried) {
+      return null
+    }
+    this._ckRefreshTried = true
+    try {
+      let retry = await handler.call("mys.ck.err", this.e, {
+        mysInfo: this,
+        mysApi,
+        type,
+        data,
+        res,
+        isTask,
+      })
+      if (retry?.retcode === 0) {
+        logger.mark(`[ck刷新][uid:${this.uid}] 刷新后重试成功`)
+        return retry
+      }
+    } catch (error) {
+      logger.error(`[ck刷新] handler 执行失败：${error?.message || error}`)
+    }
+    return null
   }
 
   /** 删除失效ck */
