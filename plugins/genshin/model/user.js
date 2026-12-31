@@ -188,12 +188,13 @@ export default class User extends base {
     if (mys.hasGame("zzz")) {
       msg.push("绝区零支持：", "无")
     }
-    msg = await common.makeForwardMsg(
-      this.e,
-      [[msg.join("\n"), segment.button(...button)]],
-      "绑定成功：使用命令说明",
-    )
-    await this.e.reply(msg)
+    // [本地修改] 不再发送「绑定成功：使用命令说明」的转发消息
+    // msg = await common.makeForwardMsg(
+    //   this.e,
+    //   [[msg.join("\n"), segment.button(...button)]],
+    //   "绑定成功：使用命令说明",
+    // )
+    // await this.e.reply(msg)
   }
 
   /** 删除绑定ck */
