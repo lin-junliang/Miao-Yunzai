@@ -3,6 +3,16 @@ import fetch from "node-fetch"
 import cfg from "../../../../lib/config/config.js"
 import ApiTool from "./apiTool.js"
 
+// [本地修改] ck 失效判定：不依赖 message 文案
+const CK_INVALID_RETCODE = [-100, 1001, 10001, 10103]
+
+function isCkInvalid(res) {
+  if (!res || typeof res !== "object") return false
+  let code = Number(res.retcode)
+  if (CK_INVALID_RETCODE.includes(code)) return true
+  return code === -1 && /(登录|login)/i.test(res.message || "")
+}
+
 const game_region = {
   gs: ["cn_gf01", "cn_qd01", "os_usa", "os_euro", "os_asia", "os_cht"],
   sr: [
@@ -97,9 +107,46 @@ export default class MysApi {
     return game_region[this.game][0] // 官服
   }
 
+  /**
+   * 发起接口请求；ck 失效时先走外部刷新扩展点（如逍遥用 stoken 换新 ck）再重试一次
+   */
   async getData(type, data = {}, cached = false) {
+    let res = await this.requestData(type, data, cached)
+    let refreshed = await this.tryRefreshCk(res, type, data)
+    return refreshed || res
+  }
+
+  // [本地修改] ck 失效时调用外部 handler 刷新 ck 并重试一次
+  // 无 mysInfo / 无事件（非用户触发）、handler 未注册（未安装提供方插件）、刷新失败均返回 null
+  async tryRefreshCk(res, type, data) {
+    if (this._ckRefreshTried || !isCkInvalid(res)) return null
+    let mysInfo = this.mysInfo
+    let handler = this.e?.runtime?.handler
+    if (!handler?.has?.("mys.ck.err")) return null
+    this._ckRefreshTried = true
+    if (mysInfo) mysInfo._ckRefreshTried = true
+    try {
+      let retry = await handler.call("mys.ck.err", this.e, {
+        mysInfo,
+        mysApi: this,
+        type,
+        data,
+        res,
+        isTask: false,
+      })
+      if (retry?.retcode === 0) {
+        logger.mark(`[ck刷新][uid:${this.uid}] ${type} 刷新后重试成功`)
+        return retry
+      }
+    } catch (error) {
+      logger.error(`[ck刷新] handler 执行失败：${error?.message || error}`)
+    }
+    return null
+  }
+
+  async requestData(type, data = {}, cached = false) {
     if (!this._device_fp && !data?.Getfp && !data?.headers?.["x-rpc-device_fp"]) {
-      this._device_fp = await this.getData("getFp", {
+      this._device_fp = await this.requestData("getFp", {
         seed_id: this.generateSeed(16),
         Getfp: true,
       })

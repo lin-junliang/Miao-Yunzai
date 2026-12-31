@@ -203,6 +203,9 @@ export default class MysInfo {
     option.device = user.device
     option.game = e?.game || (e?.isSr ? "sr" : "gs")
     let mysApi = new MysApi(mysInfo.uid, mysInfo.ckInfo.ck, option)
+    // [本地修改] 交给 MysApi 层做 ck 失效刷新时使用
+    mysApi.mysInfo = mysInfo
+    mysApi.e = e
 
     let res
     if (lodash.isObject(api)) {
