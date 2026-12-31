@@ -1,9 +1,9 @@
 import plugin from "../../../lib/plugins/plugin.js"
 import common from "../../../lib/common/common.js"
-import fs from "node:fs"
 import gsCfg from "../model/gsCfg.js"
-import YAML from "yaml"
 import lodash from "lodash"
+import { Meta } from "#miao"
+import CustomAlias from "../../miao-plugin/models/alias/CustomAlias.js"
 
 export class abbrSet extends plugin {
   constructor(e) {
@@ -27,27 +27,30 @@ export class abbrSet extends plugin {
         },
       ],
     })
-    this.isSr = false
-    this.file = "./plugins/genshin/config/role.name.yaml"
   }
 
-  async init() {
-    if (!fs.existsSync(this.file)) {
-      fs.writeFileSync(
-        this.file,
-        `神里绫华:
-  - 龟龟
-  - 小乌龟`,
-      )
-    }
+  getGame() {
+    return this.e.isSr ? "sr" : "gs"
+  }
+
+  /**
+   * 解析角色，并限定在本指令对应的游戏内（#" 只认原神，* / #星铁 只认星铁）
+   */
+  getRole(filter) {
+    let game = this.getGame()
+    let role = gsCfg.getRole(this.e.msg, filter, game === "sr")
+    if (!role || role.game !== game) return false
+    return role
   }
 
   async abbr() {
     if (!(await this.checkAuth())) return
-    let role = gsCfg.getRole(this.e.msg, "#|星铁|设置|配置|别名|昵称", this.e.isSr)
+    let game = this.getGame()
+    let role = this.getRole("#|星铁|设置|配置|别名|昵称")
     if (!role) return false
-    this.e.role = role
-    this.isSr = this.e.isSr
+
+    this.e.abbrGame = game
+    this.e.abbrName = role.name
     this.setContext("setAbbr")
 
     await this.reply(`请发送${role.alias}别名，多个用空格隔开`)
@@ -87,84 +90,84 @@ export class abbrSet extends plugin {
       return
     }
 
-    let { setAbbr = {} } = this.getContext()
+    let ctx = this.getContext("setAbbr")
     this.finish("setAbbr")
+    if (!ctx) return
 
-    let role = setAbbr.role
-    let setName = this.e.msg.split(" ")
-
-    let nameArr = gsCfg.getConfig("role", "name")
-
-    if (!nameArr[role.name]) {
-      nameArr[role.name] = []
-    }
+    await CustomAlias.init()
 
     let ret = []
-    for (let name of setName) {
-      name = name.replace(/#|星铁|设置|配置|别名|昵称/g, "")
+    let lastMsg = ""
+    for (let name of this.e.msg.split(" ")) {
+      name = name.replace(/#|\*|星铁|星穹|设置|配置|别名|昵称/g, "").trim()
       if (!name) continue
-      /** 重复添加 */
-      if (nameArr[role.name].includes(name) || gsCfg.roleNameToID(name, this.isSr)) {
-        continue
+      let res = await CustomAlias.setAlias(ctx.abbrGame, ctx.abbrName, name)
+      if (res.ok) {
+        ret.push(name)
+      } else {
+        lastMsg = res.msg
       }
-
-      nameArr[role.name].push(name)
-      ret.push(name)
     }
+
     if (ret.length <= 0) {
-      await this.reply("设置失败：别名错误或已存在")
+      await this.reply(lastMsg || "设置失败：别名错误或已存在")
       return
     }
-
-    this.save(nameArr)
-
-    gsCfg[this.isSr ? "sr_nameID" : "nameID"] = false
 
     await this.reply(`设置别名成功：${ret.join("、")}`)
   }
 
-  save(data) {
-    data = YAML.stringify(data)
-    fs.writeFileSync(this.file, data)
-  }
-
   async delAbbr() {
-    let role = gsCfg.getRole(this.e.msg, "#|星铁|删除|别名|昵称", this.e.isSr)
+    let game = this.getGame()
+    let role = this.getRole("#|\\*|星铁|星穹|删除|别名|昵称")
     if (!role) return false
 
-    let nameArr = gsCfg.getConfig("role", "name")
-
-    if (!nameArr[role.name]) {
-      await this.reply("默认别名设置，不能删除！")
+    await CustomAlias.init()
+    let res = await CustomAlias.delAlias(game, role.alias)
+    if (!res.ok) {
+      await this.reply(res.msg)
       return true
     }
-
-    nameArr[role.name] = nameArr[role.name].filter(v => {
-      if (v == role.alias) return false
-      return v
-    })
-
-    this.save(nameArr)
-    gsCfg[this.e.isSr ? "sr_nameID" : "nameID"] = false
 
     await this.reply(`删除${role.name}别名成功：${role.alias}`)
   }
 
   async abbrList() {
-    let role = gsCfg.getRole(this.e.msg, "#|星铁|别名|昵称", this.e.isSr)
-
+    let game = this.getGame()
+    let role = this.getRole("#|\\*|星铁|星穹|别名|昵称")
     if (!role) return false
 
-    let name = gsCfg.getdefSet("role", this.e.isSr ? "sr_name" : "name")[role.roleId]
-    let nameUser = gsCfg.getConfig("role", "name")[role.name] ?? []
+    await CustomAlias.init()
 
-    let list = lodash.uniq([...name, ...nameUser])
-
-    let msg = []
-    for (let i in list) {
-      let num = Number(i) + 1
-      msg.push(`${num}.${list[i]}`)
+    // 预设别名：genshin 自带的 defSet + miao 的完整别名表（含自定义别名，CustomAlias 已注入 Meta）
+    let preset = gsCfg.getdefSet("role", game === "sr" ? "sr_name" : "name")[role.roleId] || []
+    let metaAlias = []
+    try {
+      let meta = Meta.create(game, "char")
+      metaAlias = Object.entries(meta.alias || {})
+        .filter(([, id]) => String(id) === String(role.roleId))
+        .map(([alias]) => alias)
+    } catch (error) {
+      metaAlias = []
     }
+
+    // 自定义别名（miao-plugin/config/alias_gs.cfg 与 alias_sr.cfg）
+    let custom = []
+    for (let line of CustomAlias.getList(game).lines) {
+      let entry = CustomAlias.parseLine(line)
+      if (!entry) continue
+      let char = gsCfg.getRole(entry.name, "#|\\*", game === "sr")
+      if (!char || String(char.roleId) !== String(role.roleId)) continue
+      custom.push(...entry.aliases)
+    }
+
+    let list = lodash.uniq([...preset, ...metaAlias, ...custom])
+    if (list.length === 0) {
+      await this.e.reply(`${role.name}暂无别名`)
+      return
+    }
+
+    let msg = list.map((v, i) => `${i + 1}.${v}`)
 
     msg = await common.makeForwardMsg(
       this.e,
