@@ -71,7 +71,8 @@ export default class Abyss extends base {
       tarot_card_state: tarotCardState,
     }
     await redis.hSet(key, `${e.user_id}`, JSON.stringify(userData))
-    await redis.expire(key, 3600 * 24 * 30)
+    // 群收藏长期保留；persist 用于清除旧版本写入的 30 天 TTL。
+    await redis.persist(key)
   }
 
   async getAbyss() {
