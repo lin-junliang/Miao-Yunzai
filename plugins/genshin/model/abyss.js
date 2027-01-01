@@ -32,6 +32,9 @@ export default class Abyss extends base {
     let resIndex = res[0].data
     let CombatData = res[1].data
 
+    /** 顺带把「月谕圣牌」收藏写入 miao-plugin 的月谕圣牌交换缓存，让 #幻想 与 #月谕圣牌 共用同一份数据 */
+    await this.saveTarotCardState(CombatData.tarot_card_state)
+
     let detail = CombatData.data[0].detail
     let stat = CombatData.data[0].stat
     let schedule = CombatData.data[0].schedule
@@ -48,6 +51,27 @@ export default class Abyss extends base {
     }
 
     return data
+  }
+
+  /** 保存「月谕圣牌」收藏到 miao-plugin 的群交换缓存（key 与 miao-plugin apps/stat/RoleCard.js 保持一致） */
+  async saveTarotCardState(tarotCardState) {
+    let e = this.e
+    if (!e.group_id || !e.uid || !tarotCardState?.list?.length) {
+      return
+    }
+    let key = `miao:role-card:exchange:v2:${e.group_id}`
+    let userData = {
+      qq: e.user_id,
+      uid: e.uid,
+      name: lodash.truncate(
+        e.sender?.card || e.sender?.nickname || `${e.user_id}`,
+        { length: 12 }
+      ),
+      time: Date.now(),
+      tarot_card_state: tarotCardState,
+    }
+    await redis.hSet(key, `${e.user_id}`, JSON.stringify(userData))
+    await redis.expire(key, 3600 * 24 * 30)
   }
 
   async getAbyss() {
