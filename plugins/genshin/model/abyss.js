@@ -53,13 +53,14 @@ export default class Abyss extends base {
     return data
   }
 
-  /** 保存「月谕圣牌」收藏到 miao-plugin 的群交换缓存（key 与 miao-plugin apps/stat/RoleCard.js 保持一致） */
+  /** 保存「月谕圣牌」收藏到 miao-plugin 的群交换缓存（key 与 miao-plugin apps/stat/TarotCard.js 保持一致） */
   async saveTarotCardState(tarotCardState) {
     let e = this.e
     if (!e.group_id || !e.uid || !tarotCardState?.list?.length) {
       return
     }
-    let key = `miao:role-card:exchange:v2:${e.group_id}`
+    let key = `miao:tarot-card:exchange:v3:${e.group_id}`
+    let legacyKey = `miao:role-card:exchange:v2:${e.group_id}`
     let userData = {
       qq: e.user_id,
       uid: e.uid,
@@ -73,6 +74,7 @@ export default class Abyss extends base {
     await redis.hSet(key, `${e.user_id}`, JSON.stringify(userData))
     // 群收藏长期保留；persist 用于清除旧版本写入的 30 天 TTL。
     await redis.persist(key)
+    await redis.persist(legacyKey)
   }
 
   async getAbyss() {
